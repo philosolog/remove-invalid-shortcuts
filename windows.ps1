@@ -47,6 +47,9 @@ function Remove-BrokenShortcuts {
 
     try {
         $exists = Test-Path -LiteralPath $target -ErrorAction Stop
+        # Bit 9 of the flags marks a target with percent signs. Windows expands them even in a
+        # real file name such as "a%OS%.txt", so a missing target proves nothing there.
+        if (-not $exists -and ($bytes[21] -band 2)) { throw 'ambiguous target' }
         # On a network path an offline server looks like a missing file, so its folder must answer.
         $root      = if ($target.StartsWith('\\')) { [System.IO.Path]::GetDirectoryName($target) } else { [System.IO.Path]::GetPathRoot($target) }
         $reachable = $exists -or ($root -and (Test-Path -LiteralPath $root -ErrorAction Stop))
