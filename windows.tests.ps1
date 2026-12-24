@@ -1,6 +1,7 @@
 # Run: powershell -ExecutionPolicy Bypass -File windows.tests.ps1
 # Works only on shortcuts it creates in its own temporary folder.
 $ErrorActionPreference = 'Stop'
+if (-not [Environment]::Is64BitProcess) { throw 'Run this in 64-bit PowerShell: the script removes less in 32-bit.' }
 $dir = Join-Path ([System.IO.Path]::GetTempPath()) "shortcut-test-$([guid]::NewGuid())"
 New-Item -ItemType Directory -Path $dir | Out-Null
 
