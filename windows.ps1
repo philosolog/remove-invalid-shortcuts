@@ -19,10 +19,12 @@ function Remove-BrokenShortcuts {
 
     $file = $_
     try {
+        # The shell reports an unreadable file as an empty shortcut, so read it first.
+        $bytes  = [System.IO.File]::ReadAllBytes($file.FullName)
         $entry  = $shell.NameSpace($file.DirectoryName).ParseName($file.Name)
         if ($null -eq $entry) { throw 'not readable' }
         $link   = $entry.GetLink
-        $target = [Environment]::ExpandEnvironmentVariables([string]$link.Path)
+        $target = [string]$link.Path
         $item   = [string]$link.Target.Path
     }
     catch {
@@ -32,7 +34,9 @@ function Remove-BrokenShortcuts {
 
     if ([string]::IsNullOrWhiteSpace($target)) {
         # Store apps, Control Panel, web links and the like have no file path.
-        if (-not [string]::IsNullOrWhiteSpace($item)) {
+        # Bit 0 of the flags at offset 20 says that the shortcut does hold a target.
+        $hasTarget = $bytes.Length -ge 76 -and $bytes[0] -eq 0x4C -and ($bytes[20] -band 1)
+        if ($hasTarget -or -not [string]::IsNullOrWhiteSpace($item)) {
             Write-Host "Skipping shortcut to a non-file target: $($file.FullName)"
             return
         }
@@ -42,9 +46,10 @@ function Remove-BrokenShortcuts {
     }
 
     try {
-        $root      = [System.IO.Path]::GetPathRoot($target)
-        $reachable = -not $root -or (Test-Path -LiteralPath $root -ErrorAction Stop)
-        $exists    = $reachable -and (Test-Path -LiteralPath $target -ErrorAction Stop)
+        $exists = Test-Path -LiteralPath $target -ErrorAction Stop
+        # On a network path an offline server looks like a missing file, so its folder must answer.
+        $root      = if ($target.StartsWith('\\')) { [System.IO.Path]::GetDirectoryName($target) } else { [System.IO.Path]::GetPathRoot($target) }
+        $reachable = $exists -or -not $root -or (Test-Path -LiteralPath $root -ErrorAction Stop)
     }
     catch {
         Write-Host "Skipping shortcut whose target cannot be checked: $($file.FullName)"
