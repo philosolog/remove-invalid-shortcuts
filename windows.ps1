@@ -11,26 +11,55 @@ function Remove-BrokenShortcuts {
         throw "Directory does not exist: $Path"
     }
 
-    $shell = New-Object -ComObject WScript.Shell
+    # WScript.Shell cannot read names or targets outside the system code page.
+    $shell = New-Object -ComObject Shell.Application
 
     Get-ChildItem -LiteralPath $Path -Recurse -Filter '*.lnk' -Force |
 	ForEach-Object {
 
-    $shortcut = $shell.CreateShortcut($_.FullName)
-    $target   = $shortcut.TargetPath
-
-    if ([string]::IsNullOrWhiteSpace($target)) {
-        Write-Host "Removing invalid shortcut with empty target: $($_.FullName)"
-        Remove-Item $_.FullName -Force
+    $file = $_
+    try {
+        $entry  = $shell.NameSpace($file.DirectoryName).ParseName($file.Name)
+        if ($null -eq $entry) { throw 'not readable' }
+        $link   = $entry.GetLink
+        $target = [Environment]::ExpandEnvironmentVariables([string]$link.Path)
+        $item   = [string]$link.Target.Path
+    }
+    catch {
+        Write-Host "Skipping unreadable shortcut: $($file.FullName)"
         return
     }
 
-    if (-not (Test-Path -LiteralPath $target)) {
-        Write-Host "Removing broken shortcut: $($_.FullName)"
-        Remove-Item $_.FullName -Force
+    if ([string]::IsNullOrWhiteSpace($target)) {
+        # Store apps, Control Panel, web links and the like have no file path.
+        if (-not [string]::IsNullOrWhiteSpace($item)) {
+            Write-Host "Skipping shortcut to a non-file target: $($file.FullName)"
+            return
+        }
+        Write-Host "Removing invalid shortcut with empty target: $($file.FullName)"
+        Remove-Item -LiteralPath $file.FullName -Force
+        return
+    }
+
+    try {
+        $root      = [System.IO.Path]::GetPathRoot($target)
+        $reachable = -not $root -or (Test-Path -LiteralPath $root -ErrorAction Stop)
+        $exists    = $reachable -and (Test-Path -LiteralPath $target -ErrorAction Stop)
+    }
+    catch {
+        Write-Host "Skipping shortcut whose target cannot be checked: $($file.FullName)"
+        return
+    }
+
+    if (-not $reachable) {
+        Write-Host "Skipping shortcut to an unavailable drive or share: $($file.FullName)"
+    }
+    elseif (-not $exists) {
+        Write-Host "Removing broken shortcut: $($file.FullName)"
+        Remove-Item -LiteralPath $file.FullName -Force
     }
     else {
-        Write-Host "Valid shortcut: $($_.Name)"
+        Write-Host "Valid shortcut: $($file.Name)"
     }
 }
 }
